@@ -30,7 +30,7 @@ export const PERIOD_OPTIONS = [
   ['sixmonths', 'per 6 months'], ['year', 'per year'],
 ];
 // Units a plan item can count in (hours, Pomodoros...). Blank means a plain count. Any unit can be typed.
-export const UNIT_SUGGESTIONS = ['hr', 'min', 'pomodoros', 'pages', 'steps', 'km', 'glasses', 'L', 'kcal', 'reps', 'sets', 'words', 'sessions', 'times', 'days', 'chapters'];
+export const UNIT_SUGGESTIONS = ['Hr', 'Min', 'Pomodoros', 'Pages', 'Steps', 'Km', 'Glasses', 'L', 'Kcal', 'Reps', 'Sets', 'Words', 'Sessions', 'Times', 'Days', 'Chapters'];
 // Earlier dropdown choices, kept so a plan saved with them still reads correctly.
 const LEGACY_PER = {
   'hours-day': { per: 'day', unit: 'hr' },
@@ -40,8 +40,10 @@ const LEGACY_PER = {
 /** The period and unit of a plan item, whichever way it was saved. */
 export function planUnit(p = {}) {
   const legacy = LEGACY_PER[p.per];
-  if (legacy) return { ...legacy };
-  return { per: PERIOD_DAYS[p.per] ? p.per : 'day', unit: String(p.unit ?? '').trim().slice(0, 20) };
+  const per = legacy ? legacy.per : (PERIOD_DAYS[p.per] ? p.per : 'day');
+  const typed = legacy ? legacy.unit : String(p.unit ?? '').trim().slice(0, 20);
+  // A unit always starts with a capital letter, whether it was picked or typed.
+  return { per, unit: typed.charAt(0).toUpperCase() + typed.slice(1) };
 }
 // Short names for the period dropdown in the SMART plan, so it fits a phone. Same meaning as the long names.
 export const PERIOD_SHORT = {
@@ -281,7 +283,7 @@ export function cleanSmart(input = {}, { optional = false } = {}) {
  * The SMART plan: rows of { action, amount, unit, per }.
  * "per" is 'day' or 'week'. Blank rows are ignored. At least one row is required unless optional is true.
  */
-export function cleanPlan(rows = [], { optional = false } = {}) {
+export function cleanPlan(rows = [], { optional = false, allowNegative = false } = {}) {
   const list = (Array.isArray(rows) ? rows : []).filter(
     (r) => r && (String(r.action ?? '').trim() || String(r.amount ?? '').trim()),
   );
@@ -292,14 +294,18 @@ export function cleanPlan(rows = [], { optional = false } = {}) {
     const action = titleCase(String(r.action ?? '').trim());
     if (!action) throw new Error(`Row ${i + 1}: describe the actionable item.`);
     if (action.length > 200) throw new Error('Each actionable item must be 200 characters or fewer.');
+    // Zero is never a target. Below zero is allowed only when the goal has negative values switched on.
     const amount = Number(String(r.amount ?? '').trim());
-    if (!Number.isFinite(amount) || amount <= 0 || amount > 100000) {
-      throw new Error(`"${action}": enter a measurable amount above zero.`);
+    const amountOk = Number.isFinite(amount) && amount !== 0 && Math.abs(amount) <= 100000 && (amount > 0 || allowNegative);
+    if (!amountOk) {
+      throw new Error(`"${action}": enter a measurable amount above zero${allowNegative ? ' (or below zero)' : ''}.`);
     }
     const typedTotal = String(r.total ?? '').trim();
     const total = Number(typedTotal);
-    if (typedTotal && (!Number.isFinite(total) || total <= 0 || total > 1000000)) {
-      throw new Error(`"${action}": enter a total above zero.`);
+    const totalOk = Number.isFinite(total) && total !== 0 && Math.abs(total) <= 1000000
+      && Math.sign(total) === Math.sign(amount) && (total > 0 || allowNegative);
+    if (typedTotal && !totalOk) {
+      throw new Error(`"${action}": enter a total above zero${allowNegative ? ' (or below zero, the same sign as the amount)' : ''}.`);
     }
     return {
       action,
@@ -326,15 +332,16 @@ const WHOLE_UNITS = new Set(['', 'min', 'pomodoros', 'pages', 'steps', 'glasses'
  * whole things round up, so the total is always reached; other units keep two decimals.
  * e.g. 30 over 10 days, per day, is 3. Returns null when the total or the days are not valid.
  */
-export function perPeriodAmount(total, days, per, unit = '', start = null) {
+export function perPeriodAmount(total, days, per, unit = '', start = null, allowNegative = false) {
   const t = Number(String(total ?? '').trim());
   const n = Math.floor(Number(days));
-  if (!Number.isFinite(t) || t <= 0 || !Number.isFinite(n) || n < 1) return null;
+  if (!Number.isFinite(t) || t === 0 || (t < 0 && !allowNegative) || !Number.isFinite(n) || n < 1) return null;
   const periods = CALENDAR_PERIODS[per]
     ? (start ? countCalendarDays(per, start, n) : (n * CALENDAR_PERIODS[per].length) / 7)
     : n / (PERIOD_DAYS[per] || 1);
   const raw = t / periods;
-  if (WHOLE_UNITS.has(String(unit ?? '').trim().toLowerCase())) return Math.ceil(+raw.toFixed(6));
+  const sign = raw < 0 ? -1 : 1;   // a negative total gives a negative amount, rounded the same way
+  if (WHOLE_UNITS.has(String(unit ?? '').trim().toLowerCase())) return sign * Math.ceil(+Math.abs(raw).toFixed(6));
   return Math.round(raw * 100) / 100;   // two decimals, as shown on screen
 }
 
@@ -346,6 +353,11 @@ export const metAmount = (value, target, days = 1) => Number(value) >= target - 
 /** Why and description are optional, both when creating and editing a journey: blank stays blank. */
 export function optionalText(value, max) {
   return titleCase(String(value ?? '').trim()).slice(0, max);
+}
+
+/** Markdown source is stored exactly as typed (only trimmed), so its links, code and case are never changed. */
+export function markdownText(value, max) {
+  return String(value ?? '').replace(/\r\n?/g, '\n').trim().slice(0, max);
 }
 
 /** Next position for a new journey, after every existing one. */
@@ -387,8 +399,9 @@ export function newGoalData({
     targetDays = smartLength(start, end);
     smartData = {
       ...cleanSmart(smart, { optional: true }),
-      plan: cleanPlan(smart?.plan, { optional: true }),
+      plan: cleanPlan(smart?.plan, { optional: true, allowNegative: !!smart?.allowNegative }),
       notes: !!smart?.notes,   // a note box for each actionable item
+      allowNegative: !!smart?.allowNegative,   // daily targets may be below zero
       endDate: end,
     };
   }
@@ -398,7 +411,10 @@ export function newGoalData({
     schemaVersion: 1,
     type,
     title: clean,
-    description: optionalText(description, 1000),
+    // SMART descriptions have no character limit; the other journeys keep 1000.
+    description: type === 'smart' && descMarkdown
+      ? markdownText(description, type === 'smart' ? Infinity : 1000)
+      : optionalText(description, type === 'smart' ? Infinity : 1000),
     why: reason,
     targetDays,
     smart: smartData,        // null unless type is 'smart'
@@ -584,13 +600,23 @@ export function dayTargetOf(p, date = null) {
 }
 
 /**
+ * A negative target (allowed only when the goal has "negative values" switched on) is worked in its own
+ * direction: its logged numbers are flipped, so every comparison below stays the same as for a positive one.
+ * Its own display keeps the sign the user typed.
+ */
+export const signOf = (p) => (Number(p?.amount) < 0 ? -1 : 1);
+
+// What one day needs, in the item's own direction: always a positive amount.
+const dayNeed = (it, date) => dayTargetOf(it, date) * it.sign;
+
+/**
  * How much of a day's targets were reached, 0 to 100, averaged over the items due that day
  * (each item counts at most its full daily amount). Null when no item is due that day.
  */
 function dayPercent(items, logs, date) {
-  const due = items.filter((it) => dayTargetOf(it, date) > 0);
+  const due = items.filter((it) => dayNeed(it, date) > 0);
   if (!due.length) return null;
-  const sum = due.reduce((s, it) => s + Math.min(1, Number(logs[date]?.[it.index] ?? 0) / dayTargetOf(it, date)), 0);
+  const sum = due.reduce((s, it) => s + Math.min(1, (Number(logs[date]?.[it.index] ?? 0) * it.sign) / dayNeed(it, date)), 0);
   return Math.floor((sum / due.length) * 100);
 }
 
@@ -611,13 +637,14 @@ export function smartProgress(goal, today = todayStr()) {
   const items = plan.map((raw, pos) => {
     const p = { ...raw, ...planUnit(raw) };
     const index = Number.isFinite(p.key) ? p.key : pos;
-    const total = itemTotal(goal, p);
+    const sign = signOf(p);
+    const total = itemTotal(goal, p) * sign;
     // Only numbers logged inside the goal's own dates count (not before its start, not after today).
     let done = 0;
     for (const [date, vals] of Object.entries(logs)) {
       if (date < start || date > today) continue;
       const v = Number(vals?.[index]);
-      if (Number.isFinite(v)) done += v;
+      if (Number.isFinite(v)) done += v * sign;
     }
     const remaining = Math.max(0, total - done);
     return {
@@ -626,7 +653,8 @@ export function smartProgress(goal, today = todayStr()) {
       total,
       done,
       remaining,
-      dayTarget: dayTargetOf(p),
+      sign,
+      dayTarget: dayNeed({ ...p, sign }, null),
       pace: elapsed ? done / elapsed : 0,         // units per day so far
       ratio: total ? Math.min(1, done / total) : 0,
       complete: metAmount(done, total, plannedDays),
@@ -635,7 +663,7 @@ export function smartProgress(goal, today = todayStr()) {
   const complete = items.length > 0 && items.every((it) => it.complete);
 
   const valueOn = (date, index) => Number(logs[date]?.[index] ?? 0);
-  const dayMet = (date) => items.length > 0 && items.every((it) => metAmount(valueOn(date, it.index), dayTargetOf(it, date)));
+  const dayMet = (date) => items.length > 0 && items.every((it) => metAmount(valueOn(date, it.index) * it.sign, dayNeed(it, date)));
 
   // Projection: the slowest item sets the finish. No progress yet means the planned rate.
   let projectedRemaining = 0;
@@ -653,29 +681,33 @@ export function smartProgress(goal, today = todayStr()) {
     : addDays(today, projectedRemaining - 1);
   const projectedDays = diffDays(start, projectedEnd) + 1;
 
-  // Day map, from the first day to the projected end. The current day can be logged, and so can the
-  // day before it while its numbers are not all entered (it shows as overdue). Older days are closed:
-  // met is done, anything logged is partial, and nothing logged is missed.
+  // Day map, from the first day to the projected end.
+  // - Today stays open all day: numbers can be entered and edited until the day ends.
+  // - The day before stays open (overdue) only if nothing was saved for it: the forgotten-log exception.
+  // - Every other day is closed for good. Target met is done, any saved number is partial, nothing saved is missed.
   const graceDay = addDays(day, -1);
+  const savedOn = (date) => Object.values(logs[date] || {}).some((v) => v !== undefined && v !== null && v !== '');
   let openDay = null;
   const days = [];
   for (let i = 0; i < projectedDays; i++) {
     const date = addDays(start, i);
     let state;
     let percent = null;
+    let overdue = false;
     if (date > day) state = 'locked';
     else if (dayMet(date)) state = 'done';
-    else if (date === graceDay && !entriesComplete(goal, items, date)) {
+    else if (date === day) {
       state = 'active';
       openDay ??= date;
-    } else if (date < day) {
-      percent = dayPercent(items, logs, date) ?? 0;
-      state = percent > 0 ? 'partial' : 'missed';
+    } else if (date === graceDay && !savedOn(date)) {
+      state = 'active';
+      overdue = true;
+      openDay ??= date;
     } else {
-      state = 'active';
-      openDay ??= date;
+      percent = dayPercent(items, logs, date) ?? 0;
+      state = savedOn(date) ? 'partial' : 'missed';
     }
-    days.push({ index: i, date, state, percent });
+    days.push({ index: i, date, state, percent, overdue });
   }
 
   let zeroDays = 0;
@@ -730,11 +762,11 @@ export function smartBrief(goal, today = todayStr()) {
   const items = p.items.map((it) => {
     // What this item should have reached by the check-in day, from its daily amounts.
     let expected = 0;
-    for (let d = start; d <= day; d = addDays(d, 1)) expected += dayTargetOf(it, d);
+    for (let d = start; d <= day; d = addDays(d, 1)) expected += dayNeed(it, d);
     const gap = round1(it.done - expected);
     const perDay = p.planned.days ? it.total / p.planned.days : 0;   // average amount per day over the plan
-    const todayNeed = dayTargetOf(it, day);
-    const todayDone = Number(goal.logs?.[day]?.[it.index] ?? 0);
+    const todayNeed = dayNeed(it, day);
+    const todayDone = Number(goal.logs?.[day]?.[it.index] ?? 0) * it.sign;
     return {
       action: it.action,
       unit: it.unit || '',
@@ -764,6 +796,8 @@ export function smartBrief(goal, today = todayStr()) {
   }
   if (p.zeroDays) insights.push(`${plural(p.zeroDays, 'zero day')}`);
   if (!p.loggedDays) insights.push('Log today to start');
+  const overdueDay = p.days.find((d) => d.overdue);
+  if (overdueDay) insights.push(`${overdueDay.date} is overdue, with no numbers logged. Today is the last day to log it`);
   if (status === 'ahead') insights.push('Keep these amounts');
 
   return {
@@ -795,9 +829,11 @@ export function applySmartLog(goal, entries, now = new Date()) {
   for (const e of entries || []) {
     const item = plan.find((p, pos) => (Number.isFinite(p.key) ? p.key : pos) === Number(e.index));
     if (!item) throw new Error('That actionable item no longer exists.');
+    // A number goes the way its target goes: zero or more for a positive target, zero or less for a negative one.
     const v = Number(e.value);
-    if (!Number.isFinite(v) || v < 0 || v > 1000000) {
-      throw new Error(`Enter a number of zero or more for "${item.action}".`);
+    const negativeTarget = signOf(item) < 0;
+    if (!Number.isFinite(v) || Math.abs(v) > 1000000 || (negativeTarget ? v > 0 : v < 0)) {
+      throw new Error(`Enter a number of zero ${negativeTarget ? 'or less' : 'or more'} for "${item.action}".`);
     }
     const date = String(e.date || '');
     if (date > day) throw new Error('That day is not open for logging yet.');
@@ -1021,11 +1057,11 @@ export function nextDueDate(goal, today = todayStr()) {
   if (goal.type === 'smart' && goal.smart) {
     const p = smartProgress(goal, today);
     if (p.complete || !p.items.length) return null;
-    // A SMART day is checked in once every plan item has a number for it (zeros count).
-    // A partly entered day stays due until the rest is entered.
+    // Today is due until every plan item has a number for it (zeros count), and the days after it are due
+    // once they have numbers to check in. The day before is due (overdue) only while nothing was saved for it.
+    // Older days are closed.
     const day = checkinDay(goal, today);
-    // The day before stays due (overdue) until its numbers are entered; older days are closed.
-    const open = p.days.find((d) => d.date >= addDays(day, -1) && !entriesComplete(goal, p.items, d.date));
+    const open = p.days.find((d) => d.overdue || (d.date >= day && !entriesComplete(goal, p.items, d.date)));
     return open ? open.date : null;
   }
   const cell = journey(goal, today).cells.find((c) => c.state !== 'done' && c.state !== 'exception');

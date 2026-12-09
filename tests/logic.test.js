@@ -325,14 +325,18 @@ test('a day with nothing logged stays open through the next day, then is missed 
   assert.equal(p.days[3].state, 'locked');
 });
 
-test('a closed day shows partial with its percentage, or missed at zero', () => {
+test('a closed day is partial with its percentage once any number is saved, and missed when none was', () => {
   const s = smartGoal('d3', { startDate: '2026-01-01', endDate: '2026-01-10', now: at('2026-01-01') });
   const g = { ...s, smart: { ...s.smart, plan: [{ action: 'Read', amount: 4, per: 'day' }] } };
   const half = { ...g, logs: { '2026-01-01': { 0: 2 } } };
   const p = smartProgress(half, '2026-01-02');
   assert.equal(p.days[0].state, 'partial');
   assert.equal(p.days[0].percent, 50);
-  assert.equal(smartProgress({ ...g, logs: { '2026-01-01': { 0: 0 } } }, '2026-01-02').days[0].state, 'missed');
+  // A saved zero counts as saved: the day closes as partial at 0%, not missed.
+  assert.equal(smartProgress({ ...g, logs: { '2026-01-01': { 0: 0 } } }, '2026-01-02').days[0].state, 'partial');
+  // Nothing saved: open as overdue the next day, then missed once that day ends.
+  assert.equal(smartProgress({ ...g, logs: {} }, '2026-01-02').days[0].overdue, true);
+  assert.equal(smartProgress({ ...g, logs: {} }, '2026-01-03').days[0].state, 'missed');
   assert.throws(() => applySmartLog(half, [{ index: 0, date: '2026-01-01', value: 3 }], at('2026-01-02')), /closed/);
 });
 
@@ -596,7 +600,7 @@ test('a next-morning journey counts only the days checked in, not the calendar',
 
 test('hours per day and Pomodoros per day plan items count per day', () => {
   const plan = cleanPlan([{ action: 'Deep work', amount: 2, per: 'day', unit: 'hr' }, { action: 'Focus', amount: 4, per: 'pomodoros-day' }]);
-  assert.deepEqual(plan.map((p) => [p.per, p.unit]), [['day', 'hr'], ['day', 'pomodoros']]);   // old choice still reads as a unit
+  assert.deepEqual(plan.map((p) => [p.per, p.unit]), [['day', 'Hr'], ['day', 'Pomodoros']]);   // old choice still reads as a unit, capitalised
   assert.equal(periodLabel('day', 'pomodoros'), 'pomodoros per day');
   assert.equal(periodLabel('week'), 'per week');
   assert.equal(cleanPlan([{ action: 'Read', amount: 1, per: 'bogus' }])[0].per, 'day');
@@ -941,4 +945,50 @@ test('a reward shows its progress so far and what today added', () => {
   // Accomplished today: the whole last step counts as today's.
   const done = { ...g, status: 'completed', completedAt: new Date(2026, 10, 27, 9).toISOString() };
   assert.ok(Math.abs(rewardProgress({ goalIds: ['a'] }, [done], '2026-11-27').todayPct - (100 - (7 / 66) * 100)) < 1e-9);
+});
+
+test('negative values: only a goal with the switch on takes a daily target below zero', () => {
+  const plan = [{ action: 'Burn calories', amount: -300, per: 'day' }];
+  assert.throws(() => cleanPlan(plan), /above zero/);
+  const kept = cleanPlan(plan, { allowNegative: true });
+  assert.equal(kept[0].amount, -300);
+  assert.throws(() => cleanPlan([{ action: 'Zero', amount: 0, per: 'day' }], { allowNegative: true }), /above zero/);
+  assert.equal(perPeriodAmount(-30, 10, 'day', '', null, true), -3);
+  assert.equal(perPeriodAmount(-30, 10, 'day', '', null, false), null);
+});
+
+test('negative targets: logged numbers are flipped, so progress and met days work in its own direction', () => {
+  const s = smartGoal('neg', { startDate: '2026-01-01', endDate: '2026-01-10', now: at('2026-01-01') });
+  const g = { ...s, smart: { ...s.smart, allowNegative: true, plan: [{ key: 0, action: 'Burn', amount: -300, per: 'day' }] } };
+  const half = { ...g, logs: { '2026-01-01': { 0: -150 } } };
+  const p = smartProgress(half, '2026-01-02');
+  assert.equal(p.days[0].state, 'partial');
+  assert.equal(p.days[0].percent, 50);
+  assert.equal(smartProgress({ ...g, logs: { '2026-01-01': { 0: -300 } } }, '2026-01-02').days[0].state, 'done');
+  // A positive number on a negative target is refused, and so is any number on a positive one.
+  assert.throws(() => applySmartLog(g, [{ index: 0, date: '2026-01-02', value: 50 }], at('2026-01-02')), /zero or less/);
+  assert.doesNotThrow(() => applySmartLog(g, [{ index: 0, date: '2026-01-02', value: -50 }], at('2026-01-02')));
+  const positive = { ...s, smart: { ...s.smart, plan: [{ key: 0, action: 'Read', amount: 4, per: 'day' }] } };
+  assert.throws(() => applySmartLog(positive, [{ index: 0, date: '2026-01-02', value: -1 }], at('2026-01-02')), /zero or more/);
+});
+
+test('a SMART day with any number saved closes; only an unsaved day before today stays open', () => {
+  const s = smartGoal('close', { startDate: '2026-01-01', endDate: '2026-01-10', now: at('2026-01-01') });
+  const g = { ...s, smart: { ...s.smart, plan: [{ key: 0, action: 'Read', amount: 4, per: 'day' }] } };
+  // Saved on the day before today: closed, so it cannot be edited any more.
+  const saved = { ...g, logs: { '2026-01-01': { 0: 1 } } };
+  assert.throws(() => applySmartLog(saved, [{ index: 0, date: '2026-01-01', value: 3 }], at('2026-01-02')), /closed|not open/);
+  // Nothing saved: still open as overdue, and the brief reminds that today is the last day to log it.
+  const unsaved = { ...g, logs: {} };
+  assert.equal(smartProgress(unsaved, '2026-01-02').days[0].overdue, true);
+  assert.ok(smartBrief(unsaved, '2026-01-02').insights.some((t) => /last day to log/.test(t)));
+  assert.doesNotThrow(() => applySmartLog(unsaved, [{ index: 0, date: '2026-01-01', value: 2 }], at('2026-01-02')));
+});
+
+test('a SMART description has no character limit; other journeys still stop at 1000', () => {
+  const long = 'word '.repeat(600).trim();   // 2999 characters
+  const smart = newGoalData({ type: 'smart', title: 'Long', description: long, now: at('2026-01-01'), days: 10, smart: { specific: 'A', realistic: 'B', timeBound: 'C', plan: [] } });
+  assert.equal(smart.description.length, long.length);
+  const habit = newGoalData({ type: 'habit', title: 'Long', description: long, now: at('2026-01-01') });
+  assert.equal(habit.description.length, 1000);
 });

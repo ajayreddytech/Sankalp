@@ -1307,20 +1307,72 @@ input, textarea, select, option { text-transform: none; }
 .preview-wrap.open > .preview-body { max-height: none; }
 .preview-toggle { display: block; margin: 0 0 4px; padding: 0; background: none; border: 0; color: #c4b5fd; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
 .preview-toggle[hidden] { display: none; }
-.md-preview p, .md-preview ul, .md-preview ol, .md-preview blockquote, .md-preview h3, .md-preview h4, .md-preview h5 { margin: 0 0 6px; }
-.md-preview h3, .md-preview h4, .md-preview h5 { font-size: 15px; font-weight: 700; }
-.md-preview blockquote { border-left: 3px solid var(--accent-2); padding-left: 10px; color: var(--muted); }
-.md-preview ul, .md-preview ol { padding-left: 20px; }
-.md-preview code { background: rgba(255, 255, 255, 0.08); padding: 1px 5px; border-radius: 6px; font-size: 13px; }
+/* Markdown, shown the same way in the live preview and on the journey page (GitHub-style). The page's
+   capitalisation never changes Markdown text, so case and code are exactly as typed. */
+.md-body, .md-body * { text-transform: none; }
+.md-body { line-height: 1.55; overflow-wrap: anywhere; word-break: break-word; }
+.md-body > :first-child { margin-top: 0; }
+.md-body > :last-child { margin-bottom: 0; }
+.md-body p, .md-body ul, .md-body ol, .md-body blockquote, .md-body pre, .md-body table, .md-body hr { margin: 0 0 10px; }
+/* H1 to H6 each have their own size. H1 and H2 are underlined, H6 is small capitals. */
+.md-body h1, .md-body h2, .md-body h3, .md-body h4, .md-body h5, .md-body h6 { font-weight: 750; line-height: 1.25; margin: 18px 0 8px; color: var(--text); }
+.md-body h1 { font-size: 26px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.md-body h2 { font-size: 22px; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
+.md-body h3 { font-size: 19px; }
+.md-body h4 { font-size: 17px; }
+.md-body h5 { font-size: 15px; }
+.md-body h6 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.md-body > h1:first-child, .md-body > h2:first-child { margin-top: 0; }
+.md-body ul, .md-body ol { padding-left: 24px; }
+.md-body li + li { margin-top: 4px; }
+.md-body li > p { margin: 0 0 4px; }
+.md-body li > ul, .md-body li > ol { margin: 4px 0 0; }
+.md-body li.task { list-style: none; margin-left: -22px; }
+.md-body li.task input { margin: 0 6px 0 0; width: 14px; height: 14px; vertical-align: -2px; accent-color: var(--accent); }
+.md-body blockquote { border-left: 3px solid var(--accent-2); padding: 2px 0 2px 12px; color: var(--muted); }
+.md-body blockquote > :last-child { margin-bottom: 0; }
+.md-body hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
+.md-body code { background: rgba(255, 255, 255, 0.08); padding: 1px 5px; border-radius: 6px; font-size: 0.92em; font-family: ui-monospace, Consolas, monospace; }
+.md-body pre { background: rgba(255, 255, 255, 0.06); padding: 10px 12px; border-radius: 10px; overflow-x: auto; white-space: pre; overflow-wrap: normal; word-break: normal; }
+.md-body pre code { background: none; padding: 0; font-size: 13px; border-radius: 0; }
+.md-body table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; }
+.md-body th, .md-body td { border: 1px solid var(--line); padding: 5px 9px; text-align: left; vertical-align: top; }
+.md-body th { font-weight: 700; background: rgba(255, 255, 255, 0.05); }
+.md-body img { max-width: 100%; height: auto; border-radius: 8px; }
+.md-body a { color: #c4b5fd; text-decoration: underline; text-underline-offset: 2px; word-break: break-word; }
+.md-body del, .md-body s { text-decoration: line-through; opacity: 0.85; }
+.md-body kbd { font-family: ui-monospace, Consolas, monospace; font-size: 0.85em; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--line); border-bottom-width: 2px; background: rgba(255, 255, 255, 0.06); }
+.md-body mark { background: rgba(250, 204, 21, 0.28); color: inherit; padding: 0 3px; border-radius: 4px; }
+.md-body ins { text-decoration: underline; text-decoration-color: var(--accent-2); text-underline-offset: 2px; }
+.md-body abbr[title] { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
+.md-body sup, .md-body sub { font-size: 0.75em; line-height: 0; }
+/* footnotes: the numbers in the text, and the notes listed at the end */
+.md-body .fn-ref a { color: #c4b5fd; text-decoration: none; font-weight: 600; }
+.md-body .footnotes { margin-top: 18px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 0.9em; color: var(--muted); }
+.md-body .footnotes ol { padding-left: 20px; margin: 0; }
+.md-body .footnotes li { margin: 4px 0; }
+.md-body .fn-back { color: #c4b5fd; text-decoration: none; margin-left: 4px; }
+/* an external image that cannot load: a small note with its description, not a broken picture */
+.md-img-missing { display: inline-block; max-width: 100%; padding: 6px 10px; border-radius: 10px; border: 1px dashed var(--line); color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+/* the two plan switches sit on one line: notes on the left, below zero on the right */
+.plan-switches { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.plan-switches .check-row { margin: 0; }
+.neg-toggle { white-space: nowrap; }
+/* each plan item is its own card, numbered, so rows are easy to tell apart */
+.plan-rows { counter-reset: plan-item; gap: 12px; }
+.plan-row {
+  counter-increment: plan-item; position: relative; padding: 12px 12px 14px;
+  border-radius: 14px; background: rgba(255, 255, 255, 0.03); border: 1px solid var(--line);
+  border-left: 3px solid var(--accent); row-gap: 10px;
+}
+.plan-row::before {
+  content: "Item " counter(plan-item); order: -1; grid-column: 1 / -1;
+  font-size: 11px; font-weight: 750; letter-spacing: 0.08em; text-transform: uppercase; color: #c4b5fd;
+}
+.plan-row .plan-remove { align-self: start; }
 
 /* the SMART goal page: markdown description, links are live */
 .desc.md { white-space: normal; text-align: left; max-width: 60ch; }
-.desc.md p, .desc.md ul, .desc.md ol, .desc.md blockquote, .desc.md h3, .desc.md h4, .desc.md h5 { margin: 0 0 8px; }
-.desc.md h3, .desc.md h4, .desc.md h5 { font-size: 16px; font-weight: 700; }
-.desc.md ul, .desc.md ol { padding-left: 22px; }
-.desc.md blockquote { border-left: 3px solid var(--accent-2); padding-left: 12px; color: var(--muted); }
-.desc.md code { background: rgba(255, 255, 255, 0.08); padding: 1px 5px; border-radius: 6px; font-size: 13px; }
-.desc.md a { color: #c4b5fd; text-decoration: underline; text-underline-offset: 2px; word-break: break-word; }
 
 /* Check In, SMART goal rows only: icon on top, then the title, then what is pending. All centred. */
 .due-row.smart-due, .type-col .due-row.smart-due { text-align: center; }

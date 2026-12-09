@@ -693,7 +693,8 @@ function smartLogHTML(g, today) {
   const valueOf = (it) => state.drafts[`${g.id}|${it.index}|${date}`] ?? g.logs?.[date]?.[it.index];
   const needs = p.items.filter((it) => {
     const v = valueOf(it);
-    return v === undefined || v === '' || !L.metAmount(v, L.dayTargetOf(it, date));
+    // Compared in the target's own direction, as the logic does (a negative target is flipped).
+    return v === undefined || v === '' || !L.metAmount(Number(v) * it.sign, L.dayTargetOf(it, date) * it.sign);
   });
   const needHTML = needs.length
     ? `<p class="log-need">${icon('circle-alert')}<span>Still needed: ${needs.map((it) => `${esc(it.action)} (${fmtNum(L.dayTargetOf(it, date))})`).join(', ')}</span></p>`
@@ -704,7 +705,7 @@ function smartLogHTML(g, today) {
     return `
       <label class="log-row">
         <span class="log-k"><strong>${rich(it.action)}</strong>${g.smart?.notes && it.note ? `<span class="log-note">${rich(it.note)}</span>` : ''}<small class="muted">Goal ${fmtNum(it.amount)} ${esc(L.periodLabel(it.per, it.unit))}</small></span>
-        <input type="number" min="0" step="any" inputmode="decimal" placeholder="0" value="${esc(value)}"
+        <input type="number"${it.amount < 0 ? '' : ' min="0"'} step="any" inputmode="decimal" placeholder="0" value="${esc(value)}"
           data-log-index="${it.index}" data-log-date="${date}" aria-label="${esc(it.action)}">
       </label>`;
   }).join('');
@@ -898,7 +899,7 @@ function goalHeadHTML(g) {
           <p class="eyebrow">${typeName(g)}</p>
           <h1>${esc(g.title)}</h1>
           ${g.description ? (g.type === 'smart' && g.descMarkdown
-            ? `<div class="desc md">${renderMarkdown(g.description)}</div>`
+            ? `<div class="desc md md-body">${renderMarkdown(g.description)}</div>`
             : `<p class="desc">${rich(g.description)}</p>`) : ''}
           ${g.why ? `<p class="why"><strong>Why:</strong> ${rich(g.why)}</p>` : ''}
         </div>
@@ -1136,7 +1137,7 @@ function viewSmartGoal(g, today) {
             <span><i class="dot p"></i>Partial</span><span><i class="dot m"></i>Missed</span><span><i class="dot l"></i>Locked</span>
           </div>
         </div>
-        <p class="muted hint">A day you don't log stays open as overdue through the next day, then it closes: done, partial by its percentage, or missed.</p>
+        <p class="muted hint">Today stays open until the day ends. A day with numbers saved closes as done or partial. A day with nothing saved stays open as overdue through the next day, then closes as missed.</p>
         <div class="journey">${cells}</div>
       </section>
 
@@ -1296,7 +1297,7 @@ function previewBodyHTML(html, hideButton = false) {
 }
 
 function richBoxHTML({ name, value = '', max, req = false, placeholder = '', rows = 1, aria = '', cls = '', collapsible = false }) {
-  const box = `<textarea class="auto${cls ? ` ${cls}` : ''}" data-rich name="${name}" rows="${rows}" maxlength="${max}"${req ? ' required' : ''}${placeholder ? ` placeholder="${esc(placeholder)}"` : ''}${aria ? ` aria-label="${esc(aria)}"` : ''}>${esc(value)}</textarea>`;
+  const box = `<textarea class="auto${cls ? ` ${cls}` : ''}" data-rich name="${name}" rows="${rows}"${max ? ` maxlength="${max}"` : ''}${req ? ' required' : ''}${placeholder ? ` placeholder="${esc(placeholder)}"` : ''}${aria ? ` aria-label="${esc(aria)}"` : ''}>${esc(value)}</textarea>`;
   if (collapsible) return box + `<div class="preview-wrap rich-wrap"${hasBold(value) ? '' : ' hidden'}>${previewBodyHTML(rich(value))}</div>`;
   return box + `<span class="rich-preview" aria-hidden="true"${hasBold(value) ? '' : ' hidden'}>${rich(value)}</span>`;
 }
@@ -1313,8 +1314,9 @@ function smartFieldsHTML(values = {}, req = true) {
 // SMART goals get a Markdown checkbox above the box and a live Markdown preview under it.
 // markdown: null means no checkbox (other types); otherwise the checkbox's starting state.
 // smartOnly hides only the Markdown switch unless the type is SMART (the create form).
-function descriptionFieldHTML(value = '', req = true, { markdown = null, smartOnly = false } = {}) {
-  const text = richBoxHTML({ name: 'description', value, max: 1000, req, rows: 2, placeholder: 'What this is, in a sentence or two', aria: 'Description', collapsible: true });
+function descriptionFieldHTML(value = '', req = true, { markdown = null, smartOnly = false, smart = false } = {}) {
+  // A SMART goal's description has no character limit; the other journeys keep 1000 (see syncDescriptionLimit).
+  const text = richBoxHTML({ name: 'description', value, max: smart ? null : 1000, req, rows: 2, placeholder: 'What this is, in a sentence or two', aria: 'Description', collapsible: true });
   if (markdown === null) return `
     <label class="field"><span>Description${req ? ` ${REQ}` : ''}</span>
       ${text}</label>`;
@@ -1326,7 +1328,7 @@ function descriptionFieldHTML(value = '', req = true, { markdown = null, smartOn
         <label class="md-toggle"${smartOnly ? ' data-only="smart" hidden' : ''}><input type="checkbox" name="descMarkdown" data-md-toggle${markdown ? ' checked' : ''}> Markdown</label>
       </div>
       ${text}
-      <div class="md-preview preview-wrap">${previewBodyHTML(markdown ? renderMarkdown(value) : '', !markdown || !value.trim())}</div>
+      <div class="md-preview md-body" aria-label="Preview">${markdown ? renderMarkdown(value) : ''}</div>
     </div>`;
 }
 
@@ -1334,10 +1336,9 @@ function descriptionFieldHTML(value = '', req = true, { markdown = null, smartOn
 function syncMarkdown(field) {
   const on = !!field.querySelector('[data-md-toggle]')?.checked;
   field.classList.toggle('md-on', on);
+  // The whole preview is shown, as the page will show it: no two-line cut-off.
   const html = on ? renderMarkdown(field.querySelector('textarea').value) : '';
-  const wrap = field.querySelector('.md-preview');
-  wrap.querySelector('.preview-body').innerHTML = html;
-  wrap.querySelector('.preview-toggle').hidden = !html;
+  field.querySelector('.md-preview').innerHTML = html || '<p class="muted">Nothing to preview yet.</p>';
 }
 
 function whyFieldHTML(value = '', req = true) {
@@ -1365,7 +1366,7 @@ function planRowHTML(row = {}) {
   return `
     <div class="plan-row" data-plan-row>
       <div class="plan-action">${richBoxHTML({ name: 'p_action', value: row.action || '', max: 200, placeholder: 'e.g. Read a chapter', aria: 'Actionable item' })}</div>
-      <input name="p_amount" type="number" min="0" step="any" inputmode="decimal" placeholder="10" value="${esc(row.amount ?? '')}" aria-label="Measurable amount">
+      <input name="p_amount" type="number" data-min-zero step="any" inputmode="decimal" placeholder="10" value="${esc(row.amount ?? '')}" aria-label="Measurable amount">
       <div class="plan-setup">
         <input name="p_unit" maxlength="20" list="unit-list" autocomplete="off" value="${esc(L.planUnit(row).unit)}" placeholder="unit" aria-label="Unit, for example hr or pomodoros (optional)">
         <select name="p_per" aria-label="How often">
@@ -1374,7 +1375,7 @@ function planRowHTML(row = {}) {
       </div>
       <div class="plan-cell">
         <div class="plan-total-row">
-          <input name="p_total" type="number" min="0" step="any" inputmode="decimal" placeholder="Total for the whole goal" value="${esc(row.total ?? '')}" aria-label="Total for the whole goal">
+          <input name="p_total" type="number" data-min-zero step="any" inputmode="decimal" placeholder="Total for the whole goal" value="${esc(row.total ?? '')}" aria-label="Total for the whole goal">
           <button type="button" class="icon-btn plan-remove" data-plan-remove aria-label="Remove this item">${icon('x')}</button>
         </div>
         <small class="muted plan-total-hint" data-total-hint></small>
@@ -1386,12 +1387,15 @@ function planRowHTML(row = {}) {
     </div>`;
 }
 
-function planHTML(rows = [], req = true, notes = false) {
+function planHTML(rows = [], req = true, notes = false, negative = false) {
   return `
     <div class="field plan-field">
       <span>Plan: actionable and measurable${req ? ` ${REQ}` : ''}</span>
-      <p class="muted field-hint">Left: what you do. Right: how much, and how often.</p>
-      <label class="check-row"><input type="checkbox" name="smartNotes" data-notes-toggle${notes ? ' checked' : ''}> Add a note to each actionable item</label>
+      <p class="muted field-hint">Left: what you do. Right: how much, how often.</p>
+      <div class="plan-switches">
+        <label class="check-row"><input type="checkbox" name="smartNotes" data-notes-toggle${notes ? ' checked' : ''}> Notes</label>
+        <label class="check-row neg-toggle"><input type="checkbox" name="smartNegative" data-negative-toggle${negative ? ' checked' : ''}> Below zero</label>
+      </div>
       <div class="plan${notes ? ' show-notes' : ''}" data-plan>
         <datalist id="unit-list">${L.UNIT_SUGGESTIONS.map((u) => `<option value="${esc(u)}">`).join('')}</datalist>
         <div class="plan-head" aria-hidden="true"><span>Actionable</span><span>Measurable</span></div>
@@ -1429,7 +1433,8 @@ function refreshTotals(root) {
     if (!totalEl.value.trim()) { hint.textContent = ''; return; }
     const per = row.querySelector('[name="p_per"]').value;
     const unit = row.querySelector('[name="p_unit"]').value.trim();
-    const value = L.perPeriodAmount(totalEl.value, days, per, unit, start);
+    const negative = !!root.querySelector('[data-negative-toggle]')?.checked;
+    const value = L.perPeriodAmount(totalEl.value, days, per, unit, start, negative);
     if (value === null) {
       hint.textContent = days ? 'Enter a total above zero.' : 'Pick the start date and the deadline (or days) to divide the total.';
       return;
@@ -1441,16 +1446,24 @@ function refreshTotals(root) {
 
 const TOTAL_TRIGGERS = ['p_total', 'p_per', 'p_unit', 'startDate', 'endDate', 'days'];
 
+// Amount and total boxes accept a minus sign only while "Negative values" is switched on.
+function syncNegative(root) {
+  const on = !!root.querySelector('[data-negative-toggle]')?.checked;
+  root.querySelectorAll('[data-min-zero]').forEach((el) => { if (on) el.removeAttribute('min'); else el.min = '0'; });
+}
+
 function wirePlan(root) {
   const onField = (e) => { if (TOTAL_TRIGGERS.includes(e.target.name)) refreshTotals(root); };
   root.addEventListener('input', onField);
   root.addEventListener('change', (e) => {
     onField(e);
+    if (e.target.matches('[data-negative-toggle]')) syncNegative(root);
     if (!e.target.matches('[data-notes-toggle]')) return;
     const plan = root.querySelector('[data-plan]');
     plan.classList.toggle('show-notes', e.target.checked);
     fitAll(plan);
   });
+  syncNegative(root);
   root.addEventListener('click', (e) => {
     if (e.target.closest('[data-plan-add]')) {
       const rows = root.querySelector('[data-plan-rows]');
@@ -1460,6 +1473,7 @@ function wirePlan(root) {
       }
       rows.insertAdjacentHTML('beforeend', planRowHTML());
       const row = rows.lastElementChild;
+      syncNegative(root);
       fitAll(row);
       row.querySelector('textarea').focus();
       return;
@@ -1485,11 +1499,21 @@ function smartFromForm(fd) {
     ...Object.fromEntries(L.SMART_FIELDS.map((f) => [f.key, fd.get(f.key)])),
     plan: planFromForm(fd),
     notes: fd.get('smartNotes') === 'on',
+    allowNegative: fd.get('smartNegative') === 'on',
   };
+}
+
+// The description box: no character limit for a SMART goal, 1000 for the other journeys.
+function syncDescriptionLimit(root, type) {
+  const box = root.querySelector('textarea[name="description"]');
+  if (!box) return;
+  if (type === 'smart') box.removeAttribute('maxlength');
+  else box.setAttribute('maxlength', '1000');
 }
 
 // Shows only the fields that belong to the chosen type. data-only lists types, e.g. "sankalpa smart".
 function showTypeFields(w, type) {
+  syncDescriptionLimit(w, type);
   w.querySelectorAll('[data-only]').forEach((el) => { el.hidden = !el.dataset.only.split(' ').includes(type); });
   const label = w.querySelector('[data-title-label]');
   if (label) label.textContent = L.TYPE_LABEL[type] || 'Habit';
@@ -1672,7 +1696,7 @@ function openGoalSettings(g) {
     <form id="edit-form" class="form" novalidate>
       <label class="field"><span>${esc(L.TYPE_LABEL[g.type] || 'Habit')}</span>
         <input name="title" maxlength="80" value="${esc(g.title)}"></label>
-      ${descriptionFieldHTML(g.description || '', false, isSmart ? { markdown: !!g.descMarkdown } : {})}
+      ${descriptionFieldHTML(g.description || '', false, isSmart ? { markdown: !!g.descMarkdown, smart: true } : {})}
       ${whyFieldHTML(g.why || '', false)}
       <div class="field-row">
         <label class="field"><span>Start date${startEditable ? '' : ' <small class="muted">(locked after the first check-in)</small>'}</span>
@@ -1685,7 +1709,7 @@ function openGoalSettings(g) {
           <small class="muted field-hint">Fill one. The other follows.</small>
           <input name="endDate" type="date" value="${esc(g.smart.endDate)}"></label>
                 ${smartFieldsHTML(g.smart, false)}
-        ${planHTML(g.smart.plan || [], false, !!g.smart.notes)}` : ''}
+        ${planHTML(g.smart.plan || [], false, !!g.smart.notes, !!g.smart.allowNegative)}` : ''}
       <div class="field"><span>Icon</span>${iconDropdown(g.icon)}</div>
       <div class="field"><span>Colour</span>${colorDropdown(g.color)}</div>
       <p class="error" data-error hidden></p>
@@ -1729,9 +1753,12 @@ function openGoalSettings(g) {
         try {
           // A blank title keeps the current name; blank text parts, plan, icon and colour are allowed.
           const title = L.titleCase(String(fd.get('title') || '').trim()).slice(0, 80) || g.title;
+          const descLimit = isSmart ? Infinity : 1000;   // SMART descriptions have no character limit
           const fields = {
             title,
-            description: L.optionalText(fd.get('description'), 1000),
+            description: isSmart && fd.get('descMarkdown') === 'on'
+              ? L.markdownText(fd.get('description'), descLimit)
+              : L.optionalText(fd.get('description'), descLimit),
             why: L.optionalText(fd.get('why'), 500),
             ...(isSmart ? { descMarkdown: fd.get('descMarkdown') === 'on' } : {}),
             icon: fd.get('icon') || g.icon,
@@ -1755,8 +1782,9 @@ function openGoalSettings(g) {
             const parts = L.cleanSmart(Object.fromEntries(L.SMART_FIELDS.map((f) => [f.key, fd.get(f.key)])), { optional: true });
             fields.smart = {
               ...parts,
-              plan: L.cleanPlan(planFromForm(fd), { optional: true }),
+              plan: L.cleanPlan(planFromForm(fd), { optional: true, allowNegative: fd.get('smartNegative') === 'on' }),
               notes: fd.get('smartNotes') === 'on',
+              allowNegative: fd.get('smartNegative') === 'on',
               endDate: end,
             };
             fields.targetDays = L.smartLength(start, end);
@@ -2974,5 +3002,25 @@ async function boot() {
 
   render();
 }
+
+// A journey description image that cannot load shows a small note with its description, not a broken picture.
+// Image errors do not bubble, so this listens in the capture phase.
+document.addEventListener('error', (e) => {
+  const img = e.target;
+  if (!(img instanceof HTMLImageElement) || !img.closest('.md-body')) return;
+  const note = document.createElement('span');
+  note.className = 'md-img-missing';
+  note.textContent = `Image not available${img.alt ? `: ${img.alt}` : ''}`;
+  img.replaceWith(note);
+}, true);
+
+// Footnote links scroll to the note inside the same description, and leave the page address alone.
+document.addEventListener('click', (e) => {
+  const link = e.target.closest?.('.md-body a[data-fn]');
+  if (!link) return;
+  e.preventDefault();
+  const target = link.closest('.md-body').querySelector(`[id="${link.dataset.fn}"]`);
+  target?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+});
 
 boot();
