@@ -608,7 +608,7 @@ test('hours per day and Pomodoros per day plan items count per day', () => {
 
 test('a total over the whole goal divides into an amount per period', () => {
   assert.equal(perPeriodAmount(30, 10, 'day'), 3);          // 30 items over 10 days is 3 a day
-  assert.equal(perPeriodAmount(10, 30, 'day', 'hr'), 0.333333);  // a measured unit keeps its precision
+  assert.equal(perPeriodAmount(10, 30, 'day', 'hr'), 0.33);  // a measured unit keeps two decimals
   assert.equal(perPeriodAmount(10, 30, 'day'), 1);           // whole things round up, so the 10 is reached
   assert.equal(perPeriodAmount(10, 30, 'day', 'pomodoros'), 1);
   assert.equal(perPeriodAmount(12, 14, 'week'), 6);         // 12 over two weeks is 6 a week
@@ -687,7 +687,7 @@ test('a weekday item totals the weekdays of the goal, and needs nothing on a wee
   assert.equal(dayTargetOf(p.items[0], '2026-01-10'), 0);          // Saturday
   assert.equal(dayTargetOf(p.items[0], '2026-01-05'), 2);          // Monday
   assert.equal(perPeriodAmount(20, 14, 'weekday', '', '2026-01-05'), 2);
-  assert.equal(perPeriodAmount(10, 14, 'twodays', 'hr'), 1.428571);    // 7 two-day periods
+  assert.equal(perPeriodAmount(10, 14, 'twodays', 'hr'), 1.43);    // 7 two-day periods
   assert.equal(perPeriodAmount(12, 180, 'sixmonths', 'hr'), 12);
   assert.equal(perPeriodAmount(365, 365, 'year', 'hr'), 365);
 });
@@ -889,11 +889,14 @@ test('words the user typed on purpose are not re-cased', () => {
 
 test('a total divided over the goal still adds up to what was typed', () => {
   const per = perPeriodAmount('10', 3, 'day', 'hr', '2026-01-01');
-  const g = planGoal([{ action: 'Study', amount: per, per: 'day', unit: 'hr', key: 0 }],
-    { '2026-01-01': { 0: 3.33 }, '2026-01-02': { 0: 3.33 }, '2026-01-03': { 0: 3.33 } }, { targetDays: 3, attemptStart: '2026-01-01' });
+  assert.equal(per, 3.33);
+  const plan = cleanPlan([{ action: 'Study', amount: per, total: '10', per: 'day', unit: 'hr' }]);
+  const g = planGoal(plan,
+    { '2026-01-01': { 0: 3.33 }, '2026-01-02': { 0: 3.33 }, '2026-01-03': { 0: 3.34 } }, { targetDays: 3, attemptStart: '2026-01-01' });
   const p = smartProgress(g, '2026-01-03');
-  assert.ok(Math.abs(p.items[0].total - 10) < 0.01);
+  assert.equal(p.items[0].total, 10);   // the total typed is what the targets show
   assert.equal(p.items[0].complete, true);
+  assert.equal(cleanPlan([{ action: 'Read', amount: 1 }])[0].total, undefined);
 });
 
 test('a miss on an old day restarts the attempt from today, not from the past', () => {

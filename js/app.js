@@ -1374,7 +1374,7 @@ function planRowHTML(row = {}) {
       </div>
       <div class="plan-cell">
         <div class="plan-total-row">
-          <input name="p_total" type="number" min="0" step="any" inputmode="decimal" placeholder="Total for the whole goal" aria-label="Total for the whole goal">
+          <input name="p_total" type="number" min="0" step="any" inputmode="decimal" placeholder="Total for the whole goal" value="${esc(row.total ?? '')}" aria-label="Total for the whole goal">
           <button type="button" class="icon-btn plan-remove" data-plan-remove aria-label="Remove this item">${icon('x')}</button>
         </div>
         <small class="muted plan-total-hint" data-total-hint></small>
@@ -1472,11 +1472,12 @@ function wirePlan(root) {
 function planFromForm(fd) {
   const actions = fd.getAll('p_action');
   const amounts = fd.getAll('p_amount');
+  const totals = fd.getAll('p_total');
   const pers = fd.getAll('p_per');
   const keys = fd.getAll('p_key');
   const notes = fd.getAll('p_note');
   const units = fd.getAll('p_unit');
-  return actions.map((action, i) => ({ action, amount: amounts[i], per: pers[i], key: keys[i], note: notes[i], unit: units[i] }));
+  return actions.map((action, i) => ({ action, amount: amounts[i], total: totals[i], per: pers[i], key: keys[i], note: notes[i], unit: units[i] }));
 }
 
 function smartFromForm(fd) {
@@ -1818,6 +1819,7 @@ function openAccount() {
       <div class="menu">
         <button class="menu-item" data-action="rewards">${icon('gift')}<div><strong>Rewards</strong></div></button>
         <button class="menu-item" data-action="export">${icon('download')}<div><strong>Export my data</strong></div></button>
+        <button class="menu-item danger-text" data-action="clear-accomplishments">${icon('trash-2')}<div><strong>Clear</strong></div></button>
         <button class="menu-item danger-text" data-action="signout">${icon('log-out')}<div><strong>Sign out</strong></div></button>
       </div>`,
   });
@@ -2732,6 +2734,24 @@ function ensureOrder() {
   }
 }
 
+// Wipes every accomplished, not accomplished and deleted record, after a confirmation. Cannot be undone.
+async function clearAccomplishmentsNow() {
+  const ok = await confirmDialog({
+    title: 'Clear all accomplishments?',
+    message: 'This permanently removes everything under Accomplished, Not accomplished and Deleted. It cannot be undone. Active journeys stay.',
+    confirmLabel: 'Clear',
+    danger: true,
+  });
+  if (!ok) return;
+  try {
+    await db.clearAccomplishments(state.user.uid, state.goals);
+    document.querySelector('.modal-backdrop')?.remove();
+    toast('Accomplishments cleared', 'success');
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}
+
 async function exportData() {
   try {
     const data = await db.exportAll(state.user.uid);
@@ -2815,6 +2835,7 @@ function onModalRootClick(e) {
     db.logout().then(() => toast('Signed out'));
   }
   if (act.dataset.action === 'export') exportData();
+  if (act.dataset.action === 'clear-accomplishments') clearAccomplishmentsNow();
   if (act.dataset.action === 'rewards') {
     document.querySelector('.modal-backdrop')?.remove();
     openRewards();

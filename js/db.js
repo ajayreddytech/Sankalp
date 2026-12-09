@@ -166,6 +166,28 @@ export async function deleteGoal(uid, goalId) {
   await deleteDoc(doc(goalsCol(uid), goalId));
 }
 
+// Clears the Accomplishments tab for good: accomplished and deleted journeys are removed, and the
+// not accomplished (failed or abandoned) records are removed from every journey's history. Active journeys stay.
+export async function clearAccomplishments(uid, goals) {
+  const ops = [];
+  for (const g of goals) {
+    const ref = doc(goalsCol(uid), g.id);
+    if (g.status === 'completed' || g.status === 'deleted') {
+      ops.push((batch) => batch.delete(ref));
+    } else if ((g.history || []).some((h) => h.outcome === 'failed' || h.outcome === 'abandoned')) {
+      const history = g.history.filter((h) => h.outcome !== 'failed' && h.outcome !== 'abandoned');
+      ops.push((batch) => batch.update(ref, { history, updatedAt: new Date().toISOString() }));
+    }
+  }
+  // Firestore allows 500 writes per batch, so the work is split into safe chunks.
+  for (let i = 0; i < ops.length; i += 450) {
+    const batch = writeBatch(db);
+    ops.slice(i, i + 450).forEach((op) => op(batch));
+    await batch.commit();
+  }
+  return ops.length;
+}
+
 // Full export of the user's data, for backup before any app update.
 export async function exportAll(uid) {
   const snap = await getDocs(goalsCol(uid));

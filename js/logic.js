@@ -296,9 +296,16 @@ export function cleanPlan(rows = [], { optional = false } = {}) {
     if (!Number.isFinite(amount) || amount <= 0 || amount > 100000) {
       throw new Error(`"${action}": enter a measurable amount above zero.`);
     }
+    const typedTotal = String(r.total ?? '').trim();
+    const total = Number(typedTotal);
+    if (typedTotal && (!Number.isFinite(total) || total <= 0 || total > 1000000)) {
+      throw new Error(`"${action}": enter a total above zero.`);
+    }
     return {
       action,
       amount,
+      // The total for the whole goal, as typed. The targets show exactly this, not amount x days.
+      ...(typedTotal ? { total } : {}),
       unit: planUnit(r).unit,   // what is counted, e.g. "hr" or "pomodoros"; blank is a plain count
       per: planUnit(r).per,
       note: optionalText(r.note, 300),   // optional; shown only when the goal has notes switched on
@@ -328,7 +335,7 @@ export function perPeriodAmount(total, days, per, unit = '', start = null) {
     : n / (PERIOD_DAYS[per] || 1);
   const raw = t / periods;
   if (WHOLE_UNITS.has(String(unit ?? '').trim().toLowerCase())) return Math.ceil(+raw.toFixed(6));
-  return Math.round(raw * 1e6) / 1e6;   // keep precision so the total still adds up to what was typed
+  return Math.round(raw * 100) / 100;   // two decimals, as shown on screen
 }
 
 // Amounts are shown with two decimals, so a typed 3.33 must count as meeting a target of 3.3333.
@@ -551,6 +558,7 @@ export function smartPhase(goal, today = todayStr()) {
 
 // Total to reach over the planned length. A "per week" item counts whole weeks.
 function itemTotal(goal, p) {
+  if (p.total) return p.total;   // the total typed for the whole goal
   if (CALENDAR_PERIODS[p.per]) return p.amount * countCalendarDays(p.per, goal.attemptStart, goal.targetDays);
   const period = PERIOD_DAYS[p.per] || 1;
   return period === 1 ? p.amount * goal.targetDays : Math.ceil((p.amount * goal.targetDays) / period);
