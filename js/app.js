@@ -554,7 +554,8 @@ async function endDrag() {
 
 function renderRail() {
   const r = route();
-  const cls = (name) => (r.name === name ? 'rail-item active' : 'rail-item');
+  // While a type panel is open, only that type's button is selected: the page icons are not highlighted too.
+  const cls = (name) => (r.name === name && !state.railType ? 'rail-item active' : 'rail-item');
   // Three type buttons, icons only. Each opens a panel with that type's journeys, which can be reordered.
   const typeBtns = L.TYPES.map((t) => {
     const open = state.railType === t;
@@ -666,6 +667,19 @@ function goalInner(g, today) {
       ${foot}
       <span class="chip ${nxt.kind}">${esc(nxt.text)}</span>
     </div>`;
+}
+
+// The rewards this journey belongs to, one centred line each, in that reward's own colours and icon. Read-only here.
+function linkedRewardsHTML(g) {
+  const linked = state.rewards.filter((r) => (r.goalIds || []).includes(g.id));
+  if (!linked.length) return '';
+  const rows = linked.map((r) => `
+    <li class="jr-line" style="${lookVars(rewardLook(r))}">
+      <span class="jr-orb">${icon(rewardLook(r).icon)}</span>
+      <span class="jr-title">${esc(r.title)}</span>
+      <span class="jr-tag">Reward</span>
+    </li>`).join('');
+  return `<section class="jr-rewards" aria-label="Rewards for this journey"><ul>${rows}</ul></section>`;
 }
 
 function goalCard(g, today) {
@@ -979,6 +993,7 @@ function viewHabitGoal(g, today) {
   return `
     <div class="page-in-target">
       ${goalHeadHTML(g)}
+      ${linkedRewardsHTML(g)}
 
       <div class="overview">
         ${ringHTML(pct, `${j.done}/${g.targetDays}`)}
@@ -1042,7 +1057,8 @@ function paceNoteHTML(g, p, b) {
   const focusRows = b.focus.map((it) => `<strong>${rich(it.action)}</strong> ${fmtNum(it.done)} of ${fmtNum(it.expected)}${unitText(it)}${it.catchUp ? ` · ~${plural(it.catchUp, 'day')} behind` : ''}`);
   const strongRows = b.strengths.map((it) => `<strong>${rich(it.action)}</strong> ${Math.round(it.ratio * 100)}%`);
   const todayRows = b.today.map((it) => `<strong>${rich(it.action)}</strong> ${fmtNum(it.todayShort)}${unitText(it)} left`);
-  const list = (title, rows, emptyText) => `<div class="brief-col"><h4>${title}</h4>${rows.length
+  // Each category has its own pastel colour; its rows take that colour too.
+  const list = (title, rows, emptyText, col) => `<div class="brief-col" style="--col:${col}"><h4>${title}</h4>${rows.length
     ? `<ul>${rows.map((r) => `<li>${r}</li>`).join('')}</ul>`
     : `<p class="muted">${emptyText}</p>`}</div>`;
   return `
@@ -1053,15 +1069,15 @@ function paceNoteHTML(g, p, b) {
         <h3>${left} day${left === 1 ? '' : 's'} left at your current pace</h3>
         <p>${headline}</p>
         <div class="brief-grid">
-          ${list('Focus', focusRows, 'All on track')}
-          ${list('Doing well', strongRows, 'Log to see')}
-          ${list('Today', todayRows, 'All done')}
+          ${list('Focus', focusRows, 'All on track', '#f472b6')}
+          ${list('Doing well', strongRows, 'Log to see', '#a3e635')}
+          ${list('Today', todayRows, 'All done', '#38bdf8')}
           ${list('Insights', [
             ...(b.shift ? [b.shift > 0
               ? `Planned ${planEnd}, extended to ${end} for your pace`
               : `Planned ${planEnd}, now ${end} for your pace`] : []),
             ...b.insights,
-          ], 'Log to see')}
+          ], 'Log to see', '#a78bfa')}
         </div>
       </div>
     </section>`;
@@ -1114,6 +1130,7 @@ function viewSmartGoal(g, today) {
   return `
     <div class="page-in-target">
       ${goalHeadHTML(g)}
+      ${linkedRewardsHTML(g)}
 
       <div class="overview">
         ${ringHTML(pct, `${p.items.filter((i) => i.complete).length}/${p.items.length} met`)}
@@ -1352,7 +1369,7 @@ function whyFieldHTML(value = '', req = true) {
 function nextMorningFieldHTML(checked = false) {
   return `
     <div class="field"><span>Check-in</span>
-      <small class="muted field-hint">Next day: for what you can only tell the next morning.</small>
+      <small class="muted field-hint">Tomorrow morning only.</small>
       <div class="type-toggle two" role="radiogroup" aria-label="Check-in">
         <label class="type-card"><input type="radio" name="nextMorning" value="same"${checked ? '' : ' checked'}><strong>Same day</strong></label>
         <label class="type-card"><input type="radio" name="nextMorning" value="next"${checked ? ' checked' : ''}><strong>Next day</strong></label>
@@ -1391,7 +1408,7 @@ function planHTML(rows = [], req = true, notes = false, negative = false) {
   return `
     <div class="field plan-field">
       <span>Plan: actionable and measurable${req ? ` ${REQ}` : ''}</span>
-      <p class="muted field-hint">Left: what you do. Right: how much, how often.</p>
+      <p class="muted field-hint">Action · amount · frequency.</p>
       <div class="plan-switches">
         <label class="check-row"><input type="checkbox" name="smartNotes" data-notes-toggle${notes ? ' checked' : ''}> Notes</label>
         <label class="check-row neg-toggle"><input type="checkbox" name="smartNegative" data-negative-toggle${negative ? ' checked' : ''}> Below zero</label>
@@ -2985,7 +3002,13 @@ async function boot() {
     if (!unsubscribeRewards) {
       unsubscribeRewards = db.subscribeRewards(
         user.uid,
-        (rewards) => { state.rewards = rewards; paintRewards(); },
+        (rewards) => {
+          state.rewards = rewards;
+          // Journey pages show their rewards too, so redraw the screen now, unless a number box is being typed in.
+          const a = document.activeElement;
+          const typing = !!a && view().contains(a) && a.matches('input, textarea, select');
+          if (typing || !state.goalsReady) paintRewards(); else render();
+        },
         (err) => console.warn('Rewards not loaded', err),
       );
     }

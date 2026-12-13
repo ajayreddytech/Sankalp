@@ -687,6 +687,8 @@ export function smartProgress(goal, today = todayStr()) {
   // - Every other day is closed for good. Target met is done, any saved number is partial, nothing saved is missed.
   const graceDay = addDays(day, -1);
   const savedOn = (date) => Object.values(logs[date] || {}).some((v) => v !== undefined && v !== null && v !== '');
+  // A day counts as worked only if some number is not zero. Saving every item as 0 is a missed day.
+  const workedOn = (date) => Object.values(logs[date] || {}).some((v) => v !== undefined && v !== null && v !== '' && Number(v) !== 0);
   let openDay = null;
   const days = [];
   for (let i = 0; i < projectedDays; i++) {
@@ -705,7 +707,7 @@ export function smartProgress(goal, today = todayStr()) {
       openDay ??= date;
     } else {
       percent = dayPercent(items, logs, date) ?? 0;
-      state = savedOn(date) ? 'partial' : 'missed';
+      state = workedOn(date) ? 'partial' : 'missed';
     }
     days.push({ index: i, date, state, percent, overdue });
   }

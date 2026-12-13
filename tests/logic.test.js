@@ -332,8 +332,8 @@ test('a closed day is partial with its percentage once any number is saved, and 
   const p = smartProgress(half, '2026-01-02');
   assert.equal(p.days[0].state, 'partial');
   assert.equal(p.days[0].percent, 50);
-  // A saved zero counts as saved: the day closes as partial at 0%, not missed.
-  assert.equal(smartProgress({ ...g, logs: { '2026-01-01': { 0: 0 } } }, '2026-01-02').days[0].state, 'partial');
+  // A saved zero counts as checked in, but a day with only zeros is missed, not partial.
+  assert.equal(smartProgress({ ...g, logs: { '2026-01-01': { 0: 0 } } }, '2026-01-02').days[0].state, 'missed');
   // Nothing saved: open as overdue the next day, then missed once that day ends.
   assert.equal(smartProgress({ ...g, logs: {} }, '2026-01-02').days[0].overdue, true);
   assert.equal(smartProgress({ ...g, logs: {} }, '2026-01-03').days[0].state, 'missed');
