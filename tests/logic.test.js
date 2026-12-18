@@ -965,11 +965,44 @@ test('negative targets: logged numbers are flipped, so progress and met days wor
   assert.equal(p.days[0].state, 'partial');
   assert.equal(p.days[0].percent, 50);
   assert.equal(smartProgress({ ...g, logs: { '2026-01-01': { 0: -300 } } }, '2026-01-02').days[0].state, 'done');
-  // A positive number on a negative target is refused, and so is any number on a positive one.
-  assert.throws(() => applySmartLog(g, [{ index: 0, date: '2026-01-02', value: 50 }], at('2026-01-02')), /zero or less/);
-  assert.doesNotThrow(() => applySmartLog(g, [{ index: 0, date: '2026-01-02', value: -50 }], at('2026-01-02')));
+  // Below zero switched on: either sign is taken. A positive number on a negative target takes away from it.
+  const taken = smartProgress({ ...g, logs: { '2026-01-01': { 0: -300 }, '2026-01-02': { 0: 100 } } }, '2026-01-03');
+  assert.equal(taken.items[0].done, 200);
+  // Switched off: a positive number on a negative target is refused, and so is a negative one on a positive target.
+  const off = { ...g, smart: { ...g.smart, allowNegative: false } };
+  assert.throws(() => applySmartLog(off, [{ index: 0, date: '2026-01-02', value: 50 }], at('2026-01-02')), /zero or less/);
   const positive = { ...s, smart: { ...s.smart, plan: [{ key: 0, action: 'Read', amount: 4, per: 'day' }] } };
   assert.throws(() => applySmartLog(positive, [{ index: 0, date: '2026-01-02', value: -1 }], at('2026-01-02')), /zero or more/);
+});
+
+test('below zero: a negative number on a positive target takes away from its progress bar, never below empty', () => {
+  const s = smartGoal('minus', { startDate: '2026-01-01', endDate: '2026-01-10', now: at('2026-01-01') });
+  const g = { ...s, smart: { ...s.smart, allowNegative: true, plan: [{ key: 0, action: 'Read', amount: 4, per: 'day' }] } };
+  // Log 4 on day one, then take 2 away on day two: the item's progress is 4 - 2 = 2.
+  const logged = { ...g, logs: { '2026-01-01': { 0: 4 }, '2026-01-02': { 0: -2 } } };
+  assert.doesNotThrow(() => applySmartLog(g, [{ index: 0, date: '2026-01-02', value: -2 }], at('2026-01-02')));
+  assert.equal(smartProgress(logged, '2026-01-02').items[0].done, 2);
+  // Taking away more than was done leaves the bar at empty, not below it.
+  const under = { ...g, logs: { '2026-01-01': { 0: -5 } } };
+  const p = smartProgress(under, '2026-01-02');
+  assert.equal(p.items[0].done, 0);   // shown from 0, not below it
+  // A take-away offsets earlier progress: 500, then -600, then 200 nets to 100 (and 500 then -600 alone shows 0).
+  const offset = { ...g, logs: { '2026-01-01': { 0: 500 }, '2026-01-02': { 0: -600 }, '2026-01-03': { 0: 200 } } };
+  assert.equal(smartProgress(offset, '2026-01-04').items[0].done, 100);
+  // The target grows by the take-away: 40 planned, plus 600 taken away, is 640, with 540 still to go.
+  assert.equal(smartProgress(offset, '2026-01-04').items[0].total, 640);
+  assert.equal(smartProgress(offset, '2026-01-04').items[0].remaining, 540);
+  assert.equal(smartProgress({ ...g, logs: { '2026-01-01': { 0: 500 }, '2026-01-02': { 0: -600 } } }, '2026-01-03').items[0].done, 0);
+  assert.equal(p.items[0].ratio, 0);
+  assert.equal(p.days[0].percent, 0);
+  // A day with a take-away is a negative day, never done, partial or missed, whatever else was logged that day.
+  assert.equal(p.days[0].state, 'negative');
+  const two = { ...s, smart: { ...s.smart, allowNegative: true, plan: [
+    { key: 0, action: 'Read', amount: 4, per: 'day' },
+    { key: 1, action: 'Walk', amount: 4, per: 'day' },
+  ] } };
+  assert.equal(smartProgress({ ...two, logs: { '2026-01-01': { 0: 4, 1: 4 } } }, '2026-01-02').days[0].state, 'done');
+  assert.equal(smartProgress({ ...two, logs: { '2026-01-01': { 0: 4, 1: -1 } } }, '2026-01-02').days[0].state, 'negative');
 });
 
 test('a SMART day with any number saved closes; only an unsaved day before today stays open', () => {
@@ -991,4 +1024,18 @@ test('a SMART description has no character limit; other journeys still stop at 1
   assert.equal(smart.description.length, long.length);
   const habit = newGoalData({ type: 'habit', title: 'Long', description: long, now: at('2026-01-01') });
   assert.equal(habit.description.length, 1000);
+});
+
+test('the open day shows its percentage from the first number, and moves with each save', () => {
+  const s = smartGoal('open', { startDate: '2026-01-01', endDate: '2026-01-10', now: at('2026-01-01') });
+  const two = { ...s, smart: { ...s.smart, plan: [
+    { key: 0, action: 'Read', amount: 4, per: 'day' },
+    { key: 1, action: 'Walk', amount: 4, per: 'day' },
+  ] } };
+  const day = (logs) => smartProgress({ ...two, logs }, '2026-01-01').days[0];
+  assert.equal(day({}).percent, 0);
+  assert.equal(day({ '2026-01-01': { 0: 2 } }).percent, 25);
+  assert.equal(day({ '2026-01-01': { 0: 2, 1: 2 } }).percent, 50);
+  assert.equal(day({ '2026-01-01': { 0: 4, 1: 2 } }).percent, 75);
+  assert.equal(day({ '2026-01-01': { 0: 4, 1: 2 } }).state, 'active');
 });

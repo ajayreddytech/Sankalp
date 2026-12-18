@@ -616,7 +616,8 @@ const dayNeed = (it, date) => dayTargetOf(it, date) * it.sign;
 function dayPercent(items, logs, date) {
   const due = items.filter((it) => dayNeed(it, date) > 0);
   if (!due.length) return null;
-  const sum = due.reduce((s, it) => s + Math.min(1, (Number(logs[date]?.[it.index] ?? 0) * it.sign) / dayNeed(it, date)), 0);
+  // Each item sits between 0 and its full daily amount: a take-away never shows below zero.
+  const sum = due.reduce((s, it) => s + Math.max(0, Math.min(1, (Number(logs[date]?.[it.index] ?? 0) * it.sign) / dayNeed(it, date))), 0);
   return Math.floor((sum / due.length) * 100);
 }
 
@@ -638,14 +639,21 @@ export function smartProgress(goal, today = todayStr()) {
     const p = { ...raw, ...planUnit(raw) };
     const index = Number.isFinite(p.key) ? p.key : pos;
     const sign = signOf(p);
-    const total = itemTotal(goal, p) * sign;
+    const plannedTotal = itemTotal(goal, p) * sign;
     // Only numbers logged inside the goal's own dates count (not before its start, not after today).
-    let done = 0;
+    // A take-away (a number against the target's direction) is taken off the progress, and it is added to the target.
+    let net = 0;
+    let takeAway = 0;
     for (const [date, vals] of Object.entries(logs)) {
       if (date < start || date > today) continue;
       const v = Number(vals?.[index]);
-      if (Number.isFinite(v)) done += v * sign;
+      if (!Number.isFinite(v)) continue;
+      const d = v * sign;
+      net += d;
+      if (d < 0) takeAway -= d;
     }
+    const total = plannedTotal + takeAway;                // the target grows by every take-away
+    const done = Math.max(0, net);                        // the progress starts from 0 and never shows below it
     const remaining = Math.max(0, total - done);
     return {
       ...p,
@@ -656,7 +664,7 @@ export function smartProgress(goal, today = todayStr()) {
       sign,
       dayTarget: dayNeed({ ...p, sign }, null),
       pace: elapsed ? done / elapsed : 0,         // units per day so far
-      ratio: total ? Math.min(1, done / total) : 0,
+      ratio: total ? Math.max(0, Math.min(1, done / total)) : 0,   // a bar never goes below empty or past full
       complete: metAmount(done, total, plannedDays),
     };
   });
@@ -691,19 +699,33 @@ export function smartProgress(goal, today = todayStr()) {
   const workedOn = (date) => Object.values(logs[date] || {}).some((v) => v !== undefined && v !== null && v !== '' && Number(v) !== 0);
   let openDay = null;
   const days = [];
+  // A negative day: some number on it goes against its target's direction (a take-away). It is shown as its own
+  // state, never as done, partial or missed, whatever else was logged that day.
+  const negativeOn = (date) => items.some((it) => {
+    const v = Number(logs[date]?.[it.index]);
+    return Number.isFinite(v) && v !== 0 && v * it.sign < 0;
+  });
   for (let i = 0; i < projectedDays; i++) {
     const date = addDays(start, i);
     let state;
     let percent = null;
     let overdue = false;
     if (date > day) state = 'locked';
-    else if (dayMet(date)) state = 'done';
+    else if (negativeOn(date)) {
+      state = 'negative';
+      percent = dayPercent(items, logs, date) ?? 0;
+      // Today stays open for more numbers, so it stays the open day too.
+      if (date === day) openDay ??= date;
+    } else if (dayMet(date)) state = 'done';
     else if (date === day) {
+      // The open day shows its percentage from the first number saved, and moves as more are saved.
       state = 'active';
+      percent = dayPercent(items, logs, date) ?? 0;
       openDay ??= date;
     } else if (date === graceDay && !savedOn(date)) {
       state = 'active';
       overdue = true;
+      percent = dayPercent(items, logs, date) ?? 0;
       openDay ??= date;
     } else {
       percent = dayPercent(items, logs, date) ?? 0;
@@ -832,9 +854,11 @@ export function applySmartLog(goal, entries, now = new Date()) {
     const item = plan.find((p, pos) => (Number.isFinite(p.key) ? p.key : pos) === Number(e.index));
     if (!item) throw new Error('That actionable item no longer exists.');
     // A number goes the way its target goes: zero or more for a positive target, zero or less for a negative one.
+    // With "Below zero" switched on, either sign is taken: in the target's direction it adds, against it it takes away.
     const v = Number(e.value);
     const negativeTarget = signOf(item) < 0;
-    if (!Number.isFinite(v) || Math.abs(v) > 1000000 || (negativeTarget ? v > 0 : v < 0)) {
+    const belowZero = !!goal.smart.allowNegative;
+    if (!Number.isFinite(v) || Math.abs(v) > 1000000 || (!belowZero && (negativeTarget ? v > 0 : v < 0))) {
       throw new Error(`Enter a number of zero ${negativeTarget ? 'or less' : 'or more'} for "${item.action}".`);
     }
     const date = String(e.date || '');

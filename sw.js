@@ -1,6 +1,6 @@
 // SANKALP service worker: caches the app shell so it opens instantly and works offline for viewing.
 // It never caches Firestore or Auth traffic, so your journey data always comes from the server.
-const VERSION = 'sankalp-v71';
+const VERSION = 'sankalp-v77';
 const SHELL = [
   '/',
   '/index.html',
@@ -11,6 +11,7 @@ const SHELL = [
   '/js/markdown.js',
   '/js/choices.js',
   '/js/config.js',
+  '/js/vendor/lucide.min.js',
   '/manifest.webmanifest',
   '/icon.svg',
 ];
@@ -46,14 +47,19 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
-  // Our own code and styles: network first, so a release reaches the user on the next load.
-  // The cached copy is used only when offline.
+  // Our own code and styles: answer at once from the cache, and refresh it in the background,
+  // so the page never waits on the network. A release reaches the user on the load after it is fetched.
   if (sameOrigin) {
     e.respondWith(
-      fetch(req).then((res) => {
-        if (res.ok) caches.open(VERSION).then((cache) => cache.put(req, res.clone()));
-        return res;
-      }).catch(() => caches.match(req)),
+      caches.open(VERSION).then((cache) =>
+        cache.match(req).then((hit) => {
+          const network = fetch(req).then((res) => {
+            if (res.ok) cache.put(req, res.clone());
+            return res;
+          }).catch(() => hit);
+          return hit || network;
+        }),
+      ),
     );
     return;
   }

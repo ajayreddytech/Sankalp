@@ -719,7 +719,7 @@ function smartLogHTML(g, today) {
     return `
       <label class="log-row">
         <span class="log-k"><strong>${rich(it.action)}</strong>${g.smart?.notes && it.note ? `<span class="log-note">${rich(it.note)}</span>` : ''}<small class="muted">Goal ${fmtNum(it.amount)} ${esc(L.periodLabel(it.per, it.unit))}</small></span>
-        <input type="number"${it.amount < 0 ? '' : ' min="0"'} step="any" inputmode="decimal" placeholder="0" value="${esc(value)}"
+        <input type="number"${g.smart?.allowNegative || it.amount < 0 ? '' : ' min="0"'} step="any" inputmode="decimal" placeholder="0" value="${esc(value)}"
           data-log-index="${it.index}" data-log-date="${date}" aria-label="${esc(it.action)}">
       </label>`;
   }).join('');
@@ -1083,11 +1083,15 @@ function paceNoteHTML(g, p, b) {
     </section>`;
 }
 
+// The open or overdue day, once any number is saved: it fills to its percentage like a partial day.
+const isFilling = (d) => d.state === 'active' && d.percent > 0;
+
 // What a day cell shows: a tick when done, the percentage when partial, a cross when missed, otherwise its day number.
 function cellContent(d) {
   if (d.state === 'done') return icon('check');
   if (d.state === 'missed') return icon('x');
-  if (d.state === 'partial') {
+  if (d.state === 'negative') return '<span class="cell-word">Negative</span>';
+  if (d.state === 'partial' || isFilling(d)) {
     return `<span class="tide"><span class="wave"></span></span><span class="num">${d.percent}%</span>`;
   }
   return `<span class="num">${d.index + 1}</span>`;
@@ -1119,8 +1123,10 @@ function viewSmartGoal(g, today) {
 
   // Every day from the first to the projected end. Days are closed once they pass, so the map is read-only.
   const cells = p.days.map((d) => {
-    const partial = d.state === 'partial' ? `Only ${d.percent}% of goal met for the day` : '';
-    return `<div class="cell s-${d.state}" style="--i:${Math.min(d.index, 40)};--pct:${d.percent ?? 0}" title="Day ${d.index + 1} · ${fmtDate(d.date)}${partial ? ` · ${partial}` : ''}"${partial ? ` aria-label="${partial}"` : ''}>${cellContent(d)}</div>`;
+    const fill = isFilling(d);
+    const partial = d.state === 'partial' || fill ? `Only ${d.percent}% of goal met for the day` : '';
+    const cls = fill ? 's-partial is-open-fill' : `s-${d.state}`;
+    return `<div class="cell ${cls}" style="--i:${Math.min(d.index, 40)};--pct:${d.percent ?? 0}" title="Day ${d.index + 1} · ${fmtDate(d.date)}${partial ? ` · ${partial}` : ''}"${partial ? ` aria-label="${partial}"` : ''}>${cellContent(d)}</div>`;
   }).join('');
 
   const targets = p.items.length
@@ -1151,10 +1157,10 @@ function viewSmartGoal(g, today) {
           <h2>Day by day</h2>
           <div class="legend">
             <span><i class="dot d"></i>Done</span><span><i class="dot a"></i>Open</span>
-            <span><i class="dot p"></i>Partial</span><span><i class="dot m"></i>Missed</span><span><i class="dot l"></i>Locked</span>
+            <span><i class="dot p"></i>Partial</span><span><i class="dot n"></i>Negative</span><span><i class="dot m"></i>Missed</span><span><i class="dot l"></i>Locked</span>
           </div>
         </div>
-        <p class="muted hint">Today stays open until the day ends. A day with numbers saved closes as done or partial. A day with nothing saved stays open as overdue through the next day, then closes as missed.</p>
+        <p class="muted hint">Today stays open until the day ends. A day with numbers saved closes as done or partial. A day with a negative number is shown as negative. A day with nothing saved stays open as overdue through the next day, then closes as missed.</p>
         <div class="journey">${cells}</div>
       </section>
 
@@ -1581,6 +1587,7 @@ function openCreate() {
                 ${smartFieldsHTML({}, false)}
         ${planHTML([], false)}
       </div>
+      ${journeyRewardsFieldHTML()}
       <div class="field"><span>Icon</span>${iconDropdown('', { auto: true })}</div>
       <div class="field"><span>Colour</span>${colorDropdown(DEFAULT_COLOUR)}</div>
       <p class="error" data-error hidden></p>
@@ -1630,6 +1637,7 @@ function openCreate() {
             order: L.nextOrder(state.goals),
           });
           const id = await db.createGoal(state.user.uid, data);
+          await saveJourneyRewards(id, fd.getAll('rewardIds'));
           close();
           location.hash = `#/goal/${encodeURIComponent(id)}`;
           toast(`${data.title} is on your journeys`, 'success');
@@ -1641,6 +1649,44 @@ function openCreate() {
       setTimeout(() => form.querySelector('[name="title"]').focus(), 60);
     },
   });
+}
+
+// The rewards this journey earns, ticked in the journey's own form. Same list as the Rewards panel: a reward
+// keeps the journeys it was given, so ticking here and picking in the reward both change the same thing.
+// Only rewards not yet opened are offered.
+function journeyRewardsFieldHTML(goalId = null) {
+  const open = state.rewards.filter((r) => !r.claimedAt);
+  const body = open.length
+    ? `<div class="reward-picks">${open.map((r) => `
+        <label class="check-row reward-pick">
+          <input type="checkbox" name="rewardIds" value="${esc(r.id)}"${goalId && (r.goalIds || []).includes(goalId) ? ' checked' : ''}>
+          <span>${icon(rewardLook(r).icon)}${esc(r.title)}</span>
+        </label>`).join('')}</div>`
+    : '<p class="muted field-hint">No open rewards yet. Add one from Rewards, and it can be ticked here.</p>';
+  return `
+    <div class="field"><span>Rewards this journey earns</span>
+      <small class="muted field-hint">Tick the rewards this journey counts toward.</small>
+      ${body}
+    </div>`;
+}
+
+// Writes the ticks onto the rewards: a reward gains or loses this journey. Opened rewards are left alone.
+async function saveJourneyRewards(goalId, pickedIds) {
+  const next = state.rewards.map((r) => {
+    if (r.claimedAt) return r;
+    const has = (r.goalIds || []).includes(goalId);
+    const want = pickedIds.includes(r.id);
+    if (has === want) return r;
+    return { ...r, goalIds: want ? [...(r.goalIds || []), goalId] : r.goalIds.filter((x) => x !== goalId) };
+  });
+  if (next.every((r, i) => r === state.rewards[i])) return;
+  state.rewards = next;
+  paintRewards({ force: true });
+  try {
+    await db.saveRewards(state.user.uid, next);
+  } catch (err) {
+    toast(err.message || 'Could not save the rewards.', 'error');
+  }
 }
 
 // Starts a new journey from an accomplished one. The date (and length or deadline) is chosen in the pop-up.
@@ -1704,6 +1750,8 @@ function openGoalSettings(g) {
   // Habits and sankalpas keep their grid by day, so the start date locks after the first check-in.
   // SMART goals keep their numbers by date, so their dates and plan stay editable.
   const startEditable = isSmart || (g.status === 'active' && !hasCheckins);
+  // Rewards can be ticked only for journeys in progress or accomplished, as on the Rewards panel.
+  const showRewards = g.status === 'active' || g.status === 'completed';
   // Only what the journey cannot work without is required: a sankalpa's days, and a SMART goal's days or deadline.
   const lengthField = g.type === 'habit' ? '' : `
     <label class="field"><span>Days${g.type === 'sankalpa' || isSmart ? ` ${REQ}` : ''}</span>
@@ -1727,6 +1775,7 @@ function openGoalSettings(g) {
           <input name="endDate" type="date" value="${esc(g.smart.endDate)}"></label>
                 ${smartFieldsHTML(g.smart, false)}
         ${planHTML(g.smart.plan || [], false, !!g.smart.notes, !!g.smart.allowNegative)}` : ''}
+      ${showRewards ? journeyRewardsFieldHTML(g.id) : ''}
       <div class="field"><span>Icon</span>${iconDropdown(g.icon)}</div>
       <div class="field"><span>Colour</span>${colorDropdown(g.color)}</div>
       <p class="error" data-error hidden></p>
@@ -1807,6 +1856,7 @@ function openGoalSettings(g) {
             fields.targetDays = L.smartLength(start, end);
           }
           await db.updateGoalDetails(state.user.uid, g.id, fields);
+          if (showRewards) await saveJourneyRewards(g.id, fd.getAll('rewardIds'));
           close();
           toast('Saved', 'success');
         } catch (err) {
